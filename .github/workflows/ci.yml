@@ -1,0 +1,26 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '26'
+      - name: Validate OpenAPI
+        run: |
+          pipx run --spec openapi-spec-validator openapi-spec-validator openapi.yaml
+      - name: Unit tests and build
+        run: ./gradlew test bootJar
+      - name: Start PostgreSQL
+        run: docker compose up -d --wait
+      - name: Check HTTP, restart and concurrent booking
+        run: python3 check.py
+      - name: Stop PostgreSQL
+        if: always()
+        run: docker compose down

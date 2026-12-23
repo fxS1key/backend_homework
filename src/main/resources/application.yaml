@@ -1,3 +1,7 @@
 spring:
   application:
     name: backend_homework
+  datasource:
+    url: jdbc:postgresql://localhost:5433/bookings
+    username: bookings
+    password: bookings
