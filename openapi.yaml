@@ -1,0 +1,201 @@
+openapi: 3.1.0
+info:
+  title: Бронирование переговорной
+  version: 1.0.0
+  description: |
+    Один слот — один фиксированный час в переговорной. Отмена освобождает слот.
+    Слоты 1, 2 и 3 начинаются 15 января 2030 года в 10, 11 и 12 часов по Москве.
+    Автоматического истечения брони нет.
+servers:
+  - url: http://localhost:8080
+paths:
+  /bookings:
+    post:
+      operationId: createBooking
+      summary: Забронировать час
+      description: |
+        Пока бронь активна, повтор после потери ответа вернёт 409, даже для того же имени.
+        Если запись не состоялась или отменена и слот свободен, запрос создаст новую бронь.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateBooking' }
+            example: { slotId: 1, name: Анна }
+      responses:
+        '201':
+          description: Бронь создана
+          headers:
+            Location:
+              required: true
+              schema: { type: string, format: uri-reference }
+              example: /bookings/1
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/SlotMissing' }
+        '409': { $ref: '#/components/responses/Busy' }
+        '500': { $ref: '#/components/responses/Internal' }
+    get:
+      operationId: listBookings
+      summary: Получить страницу заявок
+      description: По возрастанию id. Начните с page=0. Если hasNext=true, увеличьте page на 1, сохранив size и фильтр.
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/Status' }
+        - name: page
+          in: query
+          schema: { type: integer, format: int32, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 10 }
+      responses:
+        '200':
+          description: Страница, в том числе пустая. При hasNext=false достигнут конец.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, hasNext]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Booking' }
+                  hasNext: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /bookings/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      operationId: getBooking
+      summary: Прочитать заявку, в том числе отменённую
+      responses:
+        '200': { $ref: '#/components/responses/Found' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/BookingMissing' }
+        '500': { $ref: '#/components/responses/Internal' }
+  /bookings/{id}/cancellations:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    post:
+      operationId: cancelBooking
+      summary: Отменить заявку и освободить слот
+      responses:
+        '200':
+          description: Заявка со статусом CANCELLED
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Booking' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/BookingMissing' }
+        '409': { $ref: '#/components/responses/Cancelled' }
+        '500': { $ref: '#/components/responses/Internal' }
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, format: int64, minimum: 1 }
+  schemas:
+    CreateBooking:
+      type: object
+      required: [slotId, name]
+      properties:
+        slotId: { type: integer, format: int64, minimum: 1 }
+        name: { type: string, minLength: 1, maxLength: 80, pattern: '\S' }
+    Status:
+      type: string
+      enum: [ACTIVE, CANCELLED]
+    Booking:
+      allOf:
+        - $ref: '#/components/schemas/CreateBooking'
+        - type: object
+          required: [id, status]
+          properties:
+            id: { type: integer, format: int64, minimum: 1 }
+            status: { $ref: '#/components/schemas/Status' }
+    Problem:
+      type: object
+      required: [type, title, status, detail, instance]
+      properties:
+        type: { type: string, format: uri-reference }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string, format: uri-reference, description: Путь запроса }
+  responses:
+    Found:
+      description: Текущее состояние заявки
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Booking' }
+    BadRequest:
+      description: Неверные данные
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/invalid-request }
+                  status: { const: 400 }
+                  detail: { const: Неверные данные }
+    SlotMissing:
+      description: Слот не найден
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/slot-not-found }
+                  status: { const: 404 }
+                  detail: { const: Слот не найден }
+    BookingMissing:
+      description: Заявка не найдена
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/booking-not-found }
+                  status: { const: 404 }
+                  detail: { const: Заявка не найдена }
+    Busy:
+      description: Слот занят
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/slot-busy }
+                  status: { const: 409 }
+                  detail: { const: Слот занят }
+    Cancelled:
+      description: Заявка уже отменена
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/already-cancelled }
+                  status: { const: 409 }
+                  detail: { const: Заявка уже отменена }
+    Internal:
+      description: Внутренняя ошибка
+      content:
+        application/problem+json:
+          schema:
+            allOf:
+              - $ref: '#/components/schemas/Problem'
+              - properties:
+                  type: { const: /problems/internal-error }
+                  status: { const: 500 }
+                  detail: { const: Внутренняя ошибка }
